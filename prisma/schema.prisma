@@ -1,30 +1,352 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+ 
 generator client {
-  provider = "prisma-client-js"
-  output   = "../generated/prisma"
+    provider = "prisma-client-js"
+    output   = "../src/generated/prisma"
 }
 
 generator zod {
-  provider = "prisma-zod-generator"
-  output   = "../generated/zod"
+    provider = "prisma-zod-generator"
+    output   = "../src/generated/zod"
 }
-
+ 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+    provider = "postgresql"
+    // NOTE: When using mysql or sqlserver, uncomment the @db.Text annotations in model Account below
+    // Further reading:
+    // https://next-auth.js.org/adapters/prisma#create-the-prisma-schema
+    // https://www.prisma.io/docs/reference/api-reference/prisma-schema-reference#string
+    url      = env("DATABASE_URL")
 }
-
+ 
+// Enums
+enum UserRole {
+    ADMIN
+    TECHNICIAN
+}
+ 
+enum FileType {
+    IMAGE
+    PDF
+    DOCUMENT
+}
+ 
+enum MaintenanceStatus {
+    SCHEDULING // Terminierung - no fixed date or assigned technician
+    PLANNED // Geplant - date and technician assigned
+    UNDER_REVIEW // Zur Kontrolle - completed by technician, waiting for admin review
+    COMPLETED // Abgeschlossen - reviewed and approved by admin
+}
+ 
+enum IntervalType {
+    DAILY
+    WEEKLY
+    MONTHLY
+    YEARLY
+    MANUAL
+}
+ 
+enum QuestionType {
+    BOOLEAN
+    TEXT
+    DATE
+}
+ 
+// Company that uses the maintenance system
+model Company {
+    id        String   @id @default(cuid())
+    name      String
+    address   String?
+    email     String?
+    phone     String?
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+ 
+    users     User[]
+    customers Customer[]
+ 
+    @@index([name])
+}
+ 
+// Next Auth - Individual Person working for a company
 model User {
-  id    Int     @id @default(autoincrement())
-  email String  @unique
-  name  String?
-  posts Post[]
+    id            String    @id @default(cuid())
+    name          String?
+    email         String    @unique
+    emailVerified DateTime?
+    image         String?
+    role          UserRole  @default(TECHNICIAN)
+    accounts      Account[]
+    sessions      Session[]
+ 
+    company   Company @relation(fields: [companyId], references: [id])
+    companyId String
+ 
+    assignedMaintenances Maintenance[]
+    createdProtocols     MaintenanceProtocol[]
+    maintenanceAuditLogs MaintenanceAuditLog[]
 }
-
-model Post {
-  id        Int     @id @default(autoincrement())
-  title     String
-  content   String?
-  published Boolean @default(false)
-  author    User    @relation(fields: [authorId], references: [id])
-  authorId  Int
+ 
+// Customers that the company services
+model Customer {
+    id            String   @id @default(cuid())
+    name          String
+    address       String?
+    email         String?
+    phone         String?
+    contactPerson String?
+    createdAt     DateTime @default(now())
+    updatedAt     DateTime @updatedAt
+ 
+    company   Company @relation(fields: [companyId], references: [id])
+    companyId String
+ 
+    equipment Equipment[]
+ 
+    @@index([name])
+    @@index([companyId])
+}
+ 
+// Technical equipment that needs maintenance
+model Equipment {
+    id           String   @id @default(cuid())
+    name         String
+    description  String?
+    mainPhotoUrl String?
+    createdAt    DateTime @default(now())
+    updatedAt    DateTime @updatedAt
+ 
+    customer   Customer @relation(fields: [customerId], references: [id])
+    customerId String
+ 
+    files            File[]
+    maintenances     Maintenance[]
+    maintenanceTypes MaintenanceType[]
+ 
+    @@index([name])
+    @@index([customerId])
+}
+ 
+// Generic file model for equipment documentation and maintenance photos
+model File {
+    id           String   @id @default(cuid())
+    filename     String
+    originalName String
+    url          String
+    type         FileType
+    size         Int?
+    createdAt    DateTime @default(now())
+ 
+    // Can belong to either equipment or maintenance
+    equipment     Equipment?   @relation(fields: [equipmentId], references: [id])
+    equipmentId   String?
+    maintenance   Maintenance? @relation(fields: [maintenanceId], references: [id])
+    maintenanceId String?
+ 
+    @@index([equipmentId])
+    @@index([maintenanceId])
+}
+ 
+// Basic maintenance model (we'll extend this later with questions/forms)
+model Maintenance {
+    id          String            @id @default(cuid())
+    scheduledAt DateTime?
+    completedAt DateTime?
+    status      MaintenanceStatus @default(SCHEDULING)
+    notes       String?
+    createdAt   DateTime          @default(now())
+    updatedAt   DateTime          @updatedAt
+ 
+    equipment   Equipment @relation(fields: [equipmentId], references: [id])
+    equipmentId String
+ 
+    maintenanceType   MaintenanceType @relation(fields: [maintenanceTypeId], references: [id])
+    maintenanceTypeId String
+ 
+    assignedTo   User?   @relation(fields: [assignedToId], references: [id])
+    assignedToId String?
+ 
+    files     File[]
+    protocols MaintenanceProtocol[]
+    auditLogs MaintenanceAuditLog[]
+ 
+    @@index([equipmentId])
+    @@index([maintenanceTypeId])
+    @@index([assignedToId])
+    @@index([status])
+}
+ 
+// Maintenance types that define what kind of maintenance and questions
+model MaintenanceType {
+    id            String       @id @default(cuid())
+    name          String
+    description   String?
+    intervalType  IntervalType
+    intervalValue Int // e.g., every 3 months = intervalType: MONTHLY, intervalValue: 3
+    createdAt     DateTime     @default(now())
+    updatedAt     DateTime     @updatedAt
+ 
+    equipment   Equipment @relation(fields: [equipmentId], references: [id])
+    equipmentId String
+ 
+    questions    MaintenanceQuestion[]
+    maintenances Maintenance[]
+ 
+    @@index([equipmentId])
+}
+ 
+// Questions that are part of a maintenance type's form
+model MaintenanceQuestion {
+    id        String       @id @default(cuid())
+    text      String
+    type      QuestionType
+    required  Boolean      @default(false)
+    order     Int
+    createdAt DateTime     @default(now())
+    updatedAt DateTime     @updatedAt
+ 
+    maintenanceType   MaintenanceType @relation(fields: [maintenanceTypeId], references: [id])
+    maintenanceTypeId String
+ 
+    booleanAnswers MaintenanceAnswerBoolean[]
+    textAnswers    MaintenanceAnswerText[]
+    dateAnswers    MaintenanceAnswerDate[]
+ 
+    @@index([maintenanceTypeId])
+    @@index([order])
+}
+ 
+// Protocol for a specific maintenance execution (with revision support)
+model MaintenanceProtocol {
+    id           String    @id @default(cuid())
+    revision     Int       @default(1)
+    signatureUrl String? // Direct field for digital signature image
+    signedAt     DateTime?
+    signedBy     String? // Name of person who signed
+    completedAt  DateTime?
+    createdAt    DateTime  @default(now())
+    updatedAt    DateTime  @updatedAt
+ 
+    maintenance   Maintenance @relation(fields: [maintenanceId], references: [id])
+    maintenanceId String
+ 
+    createdBy   User   @relation(fields: [createdById], references: [id])
+    createdById String
+ 
+    booleanAnswers MaintenanceAnswerBoolean[]
+    textAnswers    MaintenanceAnswerText[]
+    dateAnswers    MaintenanceAnswerDate[]
+ 
+    @@index([maintenanceId])
+    @@index([revision])
+}
+ 
+// Typed answer models for stronger DB guarantees
+model MaintenanceAnswerBoolean {
+    id        String   @id @default(cuid())
+    value     Boolean
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+ 
+    protocol   MaintenanceProtocol @relation(fields: [protocolId], references: [id])
+    protocolId String
+ 
+    question   MaintenanceQuestion @relation(fields: [questionId], references: [id])
+    questionId String
+ 
+    @@unique([protocolId, questionId])
+    @@index([protocolId])
+    @@index([questionId])
+}
+ 
+model MaintenanceAnswerText {
+    id        String   @id @default(cuid())
+    value     String
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+ 
+    protocol   MaintenanceProtocol @relation(fields: [protocolId], references: [id])
+    protocolId String
+ 
+    question   MaintenanceQuestion @relation(fields: [questionId], references: [id])
+    questionId String
+ 
+    @@unique([protocolId, questionId])
+    @@index([protocolId])
+    @@index([questionId])
+}
+ 
+model MaintenanceAnswerDate {
+    id        String   @id @default(cuid())
+    value     DateTime
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+ 
+    protocol   MaintenanceProtocol @relation(fields: [protocolId], references: [id])
+    protocolId String
+ 
+    question   MaintenanceQuestion @relation(fields: [questionId], references: [id])
+    questionId String
+ 
+    @@unique([protocolId, questionId])
+    @@index([protocolId])
+    @@index([questionId])
+}
+ 
+// Audit log for tracking all maintenance-related changes
+model MaintenanceAuditLog {
+    id          String   @id @default(cuid())
+    action      String // e.g., "STATUS_CHANGED", "PROTOCOL_CREATED", "PROTOCOL_REVISED"
+    oldValue    String?
+    newValue    String?
+    description String?
+    createdAt   DateTime @default(now())
+ 
+    maintenance   Maintenance @relation(fields: [maintenanceId], references: [id])
+    maintenanceId String
+ 
+    user   User   @relation(fields: [userId], references: [id])
+    userId String
+ 
+    @@index([maintenanceId])
+    @@index([createdAt])
+}
+ 
+// Next Auth
+model Account {
+    id                       String  @id @default(cuid())
+    userId                   String
+    type                     String
+    provider                 String
+    providerAccountId        String
+    refresh_token            String? // @db.Text
+    access_token             String? // @db.Text
+    expires_at               Int?
+    token_type               String?
+    scope                    String?
+    id_token                 String? // @db.Text
+    session_state            String?
+    user                     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+    refresh_token_expires_in Int?
+ 
+    @@unique([provider, providerAccountId])
+}
+ 
+// Next Auth
+model Session {
+    id           String   @id @default(cuid())
+    sessionToken String   @unique
+    userId       String
+    expires      DateTime
+    user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+ 
+// Next Auth
+model VerificationToken {
+    identifier String
+    token      String   @unique
+    expires    DateTime
+ 
+    @@unique([identifier, token])
 }

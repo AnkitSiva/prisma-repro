@@ -1,0 +1,33 @@
+import { z } from 'zod';
+export const MaintenanceAuditLogAggregateResultSchema = z.object({  _count: z.object({
+    id: z.number(),
+    action: z.number(),
+    oldValue: z.number(),
+    newValue: z.number(),
+    description: z.number(),
+    createdAt: z.number(),
+    maintenance: z.number(),
+    maintenanceId: z.number(),
+    user: z.number(),
+    userId: z.number()
+  }).optional(),
+  _min: z.object({
+    id: z.string().nullable(),
+    action: z.string().nullable(),
+    oldValue: z.string().nullable(),
+    newValue: z.string().nullable(),
+    description: z.string().nullable(),
+    createdAt: z.date().nullable(),
+    maintenanceId: z.string().nullable(),
+    userId: z.string().nullable()
+  }).nullable().optional(),
+  _max: z.object({
+    id: z.string().nullable(),
+    action: z.string().nullable(),
+    oldValue: z.string().nullable(),
+    newValue: z.string().nullable(),
+    description: z.string().nullable(),
+    createdAt: z.date().nullable(),
+    maintenanceId: z.string().nullable(),
+    userId: z.string().nullable()
+  }).nullable().optional()});
